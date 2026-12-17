@@ -1,0 +1,98 @@
+package com.smartfood.service;
+
+import com.smartfood.model.CollectionRequest;
+import com.smartfood.model.CollectionRequestStatus;
+import com.smartfood.model.Donation;
+import com.smartfood.model.DonationStatus;
+import com.smartfood.repository.CollectionRequestRepository;
+import com.smartfood.repository.DonationRepository;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Set;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Periodically expires unverified 10-minute pickup claims and expired surplus donations.
+ */
+@Service
+public class SchedulerService {
+
+    private static final List<DonationStatus> EXPIRABLE_STATUSES =
+            List.of(DonationStatus.AVAILABLE, DonationStatus.PARTIALLY_CLAIMED);
+
+    private static final Set<DonationStatus> TERMINAL_BIOGAS_STATUSES =
+            Set.of(DonationStatus.BIOGAS_ASSIGNED, DonationStatus.DISPOSED_TO_BIOGAS);
+
+    private final DonationRepository donationRepository;
+    private final CollectionRequestRepository collectionRequestRepository;
+
+    public SchedulerService(
+            DonationRepository donationRepository,
+            CollectionRequestRepository collectionRequestRepository) {
+        this.donationRepository = donationRepository;
+        this.collectionRequestRepository = collectionRequestRepository;
+    }
+
+    @Scheduled(fixedRateString = "${app.scheduler.expiry-rate-ms:30000}")
+    @Transactional
+    public void processExpirations() {
+        expireUnverifiedClaims();
+        markExpiredDonationsForBiogas();
+    }
+
+    @Transactional
+    public int expireUnverifiedClaims() {
+        LocalDateTime now = LocalDateTime.now();
+        List<CollectionRequest> timedOut = collectionRequestRepository
+                .findByStatusAndOtpVerifiedFalseAndClaimExpiresAtLessThanEqual(
+                        CollectionRequestStatus.ACCEPTED, now);
+
+        if (timedOut.isEmpty()) {
+            return 0;
+        }
+
+        for (CollectionRequest request : timedOut) {
+            request.setStatus(CollectionRequestStatus.EXPIRED);
+            collectionRequestRepository.save(request);
+
+            Donation donation = donationRepository.findByIdForUpdate(request.getDonation().getId())
+                    .orElse(request.getDonation());
+
+            double restored = Math.min(
+                    donation.getTotalQuantity(),
+                    donation.getRemainingQuantity() + request.getRequestedQuantity());
+            donation.setRemainingQuantity(restored);
+
+            if (!TERMINAL_BIOGAS_STATUSES.contains(donation.getStatus())) {
+                if (donation.getExpiryTime().isAfter(now)) {
+                    donation.setStatus(restored >= donation.getTotalQuantity()
+                            ? DonationStatus.AVAILABLE
+                            : DonationStatus.PARTIALLY_CLAIMED);
+                } else {
+                    donation.setStatus(DonationStatus.EXPIRED_FOR_BIOGAS);
+                }
+            }
+            donationRepository.save(donation);
+        }
+
+        return timedOut.size();
+    }
+
+    @Transactional
+    public int markExpiredDonationsForBiogas() {
+        LocalDateTime now = LocalDateTime.now();
+        List<Donation> expired = donationRepository
+                .findByStatusInAndRemainingQuantityGreaterThanAndExpiryTimeLessThanEqual(
+                        EXPIRABLE_STATUSES, 0.0, now);
+
+        if (expired.isEmpty()) {
+            return 0;
+        }
+
+        expired.forEach(donation -> donation.setStatus(DonationStatus.EXPIRED_FOR_BIOGAS));
+        donationRepository.saveAll(expired);
+        return expired.size();
+    }
+}
