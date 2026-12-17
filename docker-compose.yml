@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: smartfood-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-smartfood}
+      POSTGRES_USER: ${POSTGRES_USER:-smartfood}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smartfood}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-smartfood} -d ${POSTGRES_DB:-smartfood}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: smartfood-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-smartfood}
+      DB_USERNAME: ${POSTGRES_USER:-smartfood}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-smartfood}
+      DDL_AUTO: ${DDL_AUTO:-update}
+      JWT_SECRET: ${JWT_SECRET:-c21hcnQtZm9vZC13YXN0ZS1tYW5hZ2VtZW50LXNlY3JldC1rZXktMjAyNi1kZXY=}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@smartfood.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@12345}
+
+volumes:
+  pgdata:
