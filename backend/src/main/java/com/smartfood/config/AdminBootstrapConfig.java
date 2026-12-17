@@ -11,7 +11,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Seeds the single platform ADMIN account from environment configuration if none exists yet.
+ * Seeds the single platform ADMIN account from environment configuration if
+ * none exists yet.
  */
 @Component
 public class AdminBootstrapConfig implements ApplicationRunner {
@@ -25,9 +26,9 @@ public class AdminBootstrapConfig implements ApplicationRunner {
     public AdminBootstrapConfig(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
-            @Value("${app.admin.email:admin@smartfood.com}") String adminEmail,
-            @Value("${app.admin.password:Admin@12345}") String adminPassword,
-            @Value("${app.admin.name:System Admin}") String adminName) {
+            @Value("${app.admin.email}") String adminEmail,
+            @Value("${app.admin.password}") String adminPassword,
+            @Value("${app.admin.name}") String adminName) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.adminEmail = adminEmail;
@@ -49,7 +50,6 @@ public class AdminBootstrapConfig implements ApplicationRunner {
                 adminName.trim(),
                 normalizedEmail,
                 passwordEncoder.encode(adminPassword),
-                Role.ADMIN
-        ));
+                Role.ADMIN));
     }
 }
