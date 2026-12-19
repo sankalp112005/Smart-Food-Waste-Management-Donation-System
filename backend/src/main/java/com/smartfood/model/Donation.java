@@ -97,11 +97,14 @@ public class Donation {
         }
     }
 
+    public boolean isBeforeClaimCutoff(LocalDateTime now) {
+        return expiryTime != null && now.isBefore(expiryTime.minusHours(1));
+    }
+
     public boolean isClaimable(LocalDateTime now) {
         return remainingQuantity != null
                 && remainingQuantity > 0
-                && expiryTime != null
-                && expiryTime.isAfter(now)
+                && isBeforeClaimCutoff(now)
                 && (status == DonationStatus.AVAILABLE || status == DonationStatus.PARTIALLY_CLAIMED);
     }
 

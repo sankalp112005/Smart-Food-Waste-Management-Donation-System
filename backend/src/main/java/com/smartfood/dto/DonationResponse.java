@@ -16,10 +16,13 @@ public record DonationResponse(
         LocalDateTime expiryTime,
         DonationStatus status,
         String urgencyLevel,
+        boolean claimLocked,
         LocalDateTime createdAt
 ) {
     public static DonationResponse from(Donation donation, LocalDateTime now) {
         String urgency = donation.getExpiryTime().isBefore(now.plusHours(3)) ? "URGENT" : "NORMAL";
+        boolean claimLocked = donation.getStatus() == DonationStatus.LOCKED_FOR_BIOGAS
+                || (!now.isBefore(donation.getExpiryTime().minusHours(1)) && now.isBefore(donation.getExpiryTime()));
         return new DonationResponse(
                 donation.getId(),
                 donation.getDonor().getId(),
@@ -32,6 +35,7 @@ public record DonationResponse(
                 donation.getExpiryTime(),
                 donation.getStatus(),
                 urgency,
+                claimLocked,
                 donation.getCreatedAt()
         );
     }

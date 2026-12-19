@@ -1,4 +1,4 @@
--- Reference SQL DDL (MySQL 8+) matching Phase 2 JPA entities
+
 
 CREATE TABLE IF NOT EXISTS users (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

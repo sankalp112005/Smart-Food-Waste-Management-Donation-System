@@ -18,8 +18,19 @@ export function isUrgentExpiry(expiryTime, nowMs) {
   return diffMs > 0 && diffMs < 3 * 60 * 60 * 1000;
 }
 
+export function isWithinClaimCutoff(expiryTime, nowMs) {
+  if (!expiryTime) {
+    return false;
+  }
+  const diffMs = new Date(expiryTime).getTime() - nowMs;
+  return diffMs > 0 && diffMs <= 60 * 60 * 1000;
+}
+
 export function isClaimExpired(claim, nowMs) {
   if (!claim || claim.status === 'EXPIRED') {
+    return true;
+  }
+  if (claim.donationExpiryTime && new Date(claim.donationExpiryTime).getTime() <= nowMs) {
     return true;
   }
   if (!claim.claimExpiresAt) {
@@ -38,6 +49,8 @@ export function statusBadgeClass(status) {
       return 'bg-amber-50 text-amber-700 ring-1 ring-amber-200';
     case 'FULLY_CLAIMED':
       return 'bg-sky-50 text-sky-700 ring-1 ring-sky-200';
+    case 'LOCKED_FOR_BIOGAS':
+      return 'bg-orange-50 text-orange-700 ring-1 ring-orange-200';
     case 'EXPIRED_FOR_BIOGAS':
       return 'bg-rose-50 text-rose-700 ring-1 ring-rose-200';
     case 'BIOGAS_ASSIGNED':

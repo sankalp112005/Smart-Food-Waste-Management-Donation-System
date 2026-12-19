@@ -36,6 +36,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class DonationService {
 
+    private static final String CLAIM_CUTOFF_MESSAGE =
+            "This food can't be donated as its expiry is near, it will be listed for biogas.";
+
     private static final Set<DonationStatus> CLAIMABLE_STATUSES =
             Set.of(DonationStatus.AVAILABLE, DonationStatus.PARTIALLY_CLAIMED);
 
@@ -176,6 +179,9 @@ public class DonationService {
         if (!donation.getExpiryTime().isAfter(now)) {
             throw new BadRequestException("Donation has expired and can no longer be claimed");
         }
+        if (!donation.isBeforeClaimCutoff(now)) {
+            throw new BadRequestException(CLAIM_CUTOFF_MESSAGE);
+        }
         if (!CLAIMABLE_STATUSES.contains(donation.getStatus()) || donation.getRemainingQuantity() <= 0) {
             throw new BadRequestException("Donation is not available for claiming");
         }
@@ -220,8 +226,12 @@ public class DonationService {
         if (collectionRequest.getStatus() != CollectionRequestStatus.ACCEPTED) {
             throw new BadRequestException("Only ACCEPTED collection requests can be verified for pickup");
         }
+        LocalDateTime now = LocalDateTime.now();
+        if (now.isAfter(collectionRequest.getDonation().getExpiryTime())) {
+            throw new BadRequestException("Donation has expired and pickup can no longer be verified");
+        }
         if (collectionRequest.getClaimExpiresAt() != null
-                && !collectionRequest.getClaimExpiresAt().isAfter(LocalDateTime.now())) {
+                && now.isAfter(collectionRequest.getClaimExpiresAt())) {
             throw new BadRequestException("Pickup claim window (10 minutes) has expired");
         }
         if (collectionRequest.getPickupOtp() == null
@@ -404,9 +414,14 @@ public class DonationService {
                     donation.getTotalQuantity(),
                     donation.getRemainingQuantity() + collectionRequest.getRequestedQuantity());
             donation.setRemainingQuantity(restored);
-            donation.setStatus(restored >= donation.getTotalQuantity()
-                    ? DonationStatus.AVAILABLE
-                    : DonationStatus.PARTIALLY_CLAIMED);
+            if (donation.isBeforeClaimCutoff(now)) {
+                donation.setStatus(restored >= donation.getTotalQuantity()
+                        ? DonationStatus.AVAILABLE
+                        : DonationStatus.PARTIALLY_CLAIMED);
+            } else {
+                // Inside 1-hour cutoff window: keep remaining quantity locked for biogas
+                donation.setStatus(DonationStatus.LOCKED_FOR_BIOGAS);
+            }
         }
 
         if (nextStatus == CollectionRequestStatus.CANCELLED || nextStatus == CollectionRequestStatus.REJECTED) {

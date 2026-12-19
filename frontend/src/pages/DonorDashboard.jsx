@@ -1,10 +1,10 @@
-import { Award, Clock, PlusCircle, QrCode, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Award, Clock, PlusCircle, QrCode, ShieldCheck, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
-import { formatCountdown, isClaimExpired, statusBadgeClass } from '../utils/formatters';
+import { formatCountdown, isClaimExpired, isWithinClaimCutoff, statusBadgeClass } from '../utils/formatters';
 
 function defaultExpiryInput() {
   const dt = new Date(Date.now() + 4 * 60 * 60 * 1000);
@@ -252,49 +252,60 @@ export default function DonorDashboard() {
                   No surplus food posted yet.
                 </p>
               ) : (
-                donations.map((d) => (
-                  <div
-                    key={d.id}
-                    className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-slate-900">{d.foodType}</span>
-                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(d.status)}`}>
-                          {d.status}
-                        </span>
+                donations.map((d) => {
+                  const cutoffLocked =
+                    (d.status === 'AVAILABLE' || d.status === 'PARTIALLY_CLAIMED' || d.status === 'LOCKED_FOR_BIOGAS') &&
+                    (d.claimLocked || d.status === 'LOCKED_FOR_BIOGAS' || isWithinClaimCutoff(d.expiryTime, nowMs));
+                  return (
+                    <div
+                      key={d.id}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{d.foodType}</span>
+                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(d.status)}`}>
+                            {d.status}
+                          </span>
+                          {cutoffLocked && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-0.5 text-xs font-semibold text-orange-800 ring-1 ring-orange-200">
+                              <AlertTriangle className="h-3.5 w-3.5 text-orange-600" />
+                              New claims locked (&lt; 1h to expiry — pending biogas)
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm text-slate-600">
+                          Remaining: <strong className="text-slate-900">{d.remainingQuantity}</strong> / {d.totalQuantity} {d.unit}
+                          {' • '}
+                          {d.pickupLocation}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Expires: {new Date(d.expiryTime).toLocaleString()}
+                        </p>
                       </div>
-                      <p className="text-sm text-slate-600">
-                        Remaining: <strong className="text-slate-900">{d.remainingQuantity}</strong> / {d.totalQuantity} {d.unit}
-                        {' • '}
-                        {d.pickupLocation}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Expires: {new Date(d.expiryTime).toLocaleString()}
-                      </p>
-                    </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => loadClaimsForDonation(d)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                      >
-                        <QrCode className="h-3.5 w-3.5" />
-                        Claims &amp; OTP/QR
-                      </button>
-                      {(d.status === 'EXPIRED_FOR_BIOGAS' || d.status === 'BIOGAS_ASSIGNED') && (
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          onClick={() => handleDisposeBiogas(d.id)}
-                          className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                          onClick={() => loadClaimsForDonation(d)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
-                          Dispose to Biogas
+                          <QrCode className="h-3.5 w-3.5" />
+                          Claims &amp; OTP/QR
                         </button>
-                      )}
+                        {(d.status === 'EXPIRED_FOR_BIOGAS' || d.status === 'BIOGAS_ASSIGNED') && (
+                          <button
+                            type="button"
+                            onClick={() => handleDisposeBiogas(d.id)}
+                            className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                          >
+                            Dispose to Biogas
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </section>

@@ -2,12 +2,16 @@ package com.smartfood;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartfood.dto.ClaimDonationRequest;
 import com.smartfood.dto.LoginRequest;
 import com.smartfood.dto.RegisterRequest;
+import com.smartfood.model.CollectionRequest;
+import com.smartfood.model.CollectionRequestStatus;
 import com.smartfood.model.Donation;
 import com.smartfood.model.DonationStatus;
 import com.smartfood.model.Role;
 import com.smartfood.model.User;
+import com.smartfood.repository.CollectionRequestRepository;
 import com.smartfood.repository.DonationRepository;
 import com.smartfood.repository.UserRepository;
 import com.smartfood.service.SchedulerService;
@@ -44,6 +48,9 @@ class BiogasFlowTests {
 
     @Autowired
     private DonationRepository donationRepository;
+
+    @Autowired
+    private CollectionRequestRepository collectionRequestRepository;
 
     @Autowired
     private SchedulerService schedulerService;
@@ -137,6 +144,60 @@ class BiogasFlowTests {
         mockMvc.perform(get("/api/donations/statistics").header("Authorization", "Bearer " + donorToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalBiogasDiverted").value(25.0));
+    }
+
+    @Test
+    void timeoutInsideOneHourCutoffLocksListingAndExpiryMovesToBiogas() throws Exception {
+        String donorToken = registerAndGetToken("Donor Timeout", "donor@biogastimeout.com", Role.DONOR);
+        String ngoToken = registerAndGetToken("NGO Timeout", "ngo@biogastimeout.com", Role.NGO);
+        User donor = userRepository.findByEmail("donor@biogastimeout.com").orElseThrow();
+
+        // Donation with 90m left, NGO claims all 30 servings
+        Donation donation = donationRepository.save(
+                new Donation(donor, "Pulao", 30.0, "SERVINGS", "8 Lake Rd", LocalDateTime.now().plusMinutes(90)));
+
+        MvcResult claimRes = mockMvc.perform(post("/api/donations/" + donation.getId() + "/request")
+                        .header("Authorization", "Bearer " + ngoToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ClaimDonationRequest(30.0))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long requestId = objectMapper.readTree(claimRes.getResponse().getContentAsString()).get("id").asLong();
+
+        // Simulate time reaching inside 1-hour cutoff (45m left) AND 10-minute OTP timeout elapsed
+        donation.setExpiryTime(LocalDateTime.now().plusMinutes(45));
+        donationRepository.save(donation);
+        CollectionRequest cr = collectionRequestRepository.findById(requestId).orElseThrow();
+        cr.setClaimExpiresAt(LocalDateTime.now().minusSeconds(10));
+        collectionRequestRepository.save(cr);
+
+        schedulerService.processExpirations();
+
+        assertThat(collectionRequestRepository.findById(requestId).orElseThrow().getStatus())
+                .isEqualTo(CollectionRequestStatus.EXPIRED);
+        Donation locked = donationRepository.findById(donation.getId()).orElseThrow();
+        assertThat(locked.getRemainingQuantity()).isEqualTo(30.0);
+        assertThat(locked.getStatus()).isEqualTo(DonationStatus.LOCKED_FOR_BIOGAS);
+
+        // Cannot re-claim locked donation
+        mockMvc.perform(post("/api/donations/" + donation.getId() + "/request")
+                        .header("Authorization", "Bearer " + ngoToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ClaimDonationRequest(10.0))))
+                .andExpect(status().isBadRequest());
+
+        // Once expiryTime passes, scheduler transitions LOCKED_FOR_BIOGAS -> EXPIRED_FOR_BIOGAS
+        locked.setExpiryTime(LocalDateTime.now().minusMinutes(1));
+        donationRepository.save(locked);
+
+        schedulerService.processExpirations();
+
+        assertThat(donationRepository.findById(donation.getId()).orElseThrow().getStatus())
+                .isEqualTo(DonationStatus.EXPIRED_FOR_BIOGAS);
+        mockMvc.perform(get("/api/donations/expired-biogas").header("Authorization", "Bearer " + donorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(donation.getId()))
+                .andExpect(jsonPath("$[0].status").value("EXPIRED_FOR_BIOGAS"));
     }
 
     private String loginAdminToken() throws Exception {

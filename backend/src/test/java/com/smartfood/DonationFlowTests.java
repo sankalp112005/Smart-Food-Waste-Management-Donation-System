@@ -200,6 +200,73 @@ class DonationFlowTests {
                 .andExpect(jsonPath("$.totalBiogasDiverted").value(0.0));
     }
 
+    @Test
+    void blocksNewClaimsInsideOneHourCutoffAndLocksCancelledClaimsForBiogas() throws Exception {
+        String donorToken = registerAndGetToken("Donor Cutoff", "donor@cutoff.com", Role.DONOR);
+        String ngoToken = registerAndGetToken("NGO Cutoff", "ngo@cutoff.com", Role.NGO);
+
+        // 1) Donation with 45 minutes left (< 1h cutoff) cannot be claimed
+        MvcResult nearExpiryRes = mockMvc.perform(post("/api/donations")
+                        .header("Authorization", "Bearer " + donorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new CreateDonationRequest("Salad", 20.0, "SERVINGS", "5 Oak St", LocalDateTime.now().plusMinutes(45)))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long nearExpiryId = objectMapper.readTree(nearExpiryRes.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(post("/api/donations/" + nearExpiryId + "/request")
+                        .header("Authorization", "Bearer " + ngoToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ClaimDonationRequest(10.0))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        "This food can't be donated as its expiry is near, it will be listed for biogas."));
+
+        // 2) Donation claimed before 1h cutoff, then cancelled inside 1h cutoff -> LOCKED_FOR_BIOGAS (not re-opened)
+        MvcResult res = mockMvc.perform(post("/api/donations")
+                        .header("Authorization", "Bearer " + donorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new CreateDonationRequest("Curry", 30.0, "SERVINGS", "5 Oak St", LocalDateTime.now().plusMinutes(90)))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long donationId = objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult claimRes = mockMvc.perform(post("/api/donations/" + donationId + "/request")
+                        .header("Authorization", "Bearer " + ngoToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ClaimDonationRequest(30.0))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long requestId = objectMapper.readTree(claimRes.getResponse().getContentAsString()).get("id").asLong();
+
+        // Advance donation expiry into the 1-hour cutoff window (50 minutes left)
+        Donation donation = donationRepository.findById(donationId).orElseThrow();
+        donation.setExpiryTime(LocalDateTime.now().plusMinutes(50));
+        donationRepository.save(donation);
+
+        // Cancel inside 1h cutoff -> restores quantity but locks status as LOCKED_FOR_BIOGAS
+        mockMvc.perform(put("/api/donations/" + donationId + "/status")
+                        .header("Authorization", "Bearer " + donorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new UpdateDonationStatusRequest(null, requestId, CollectionRequestStatus.CANCELLED))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.remainingQuantity").value(30.0))
+                .andExpect(jsonPath("$.status").value("LOCKED_FOR_BIOGAS"))
+                .andExpect(jsonPath("$.claimLocked").value(true));
+
+        // Subsequent re-claim is blocked with 400
+        mockMvc.perform(post("/api/donations/" + donationId + "/request")
+                        .header("Authorization", "Bearer " + ngoToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ClaimDonationRequest(10.0))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        "This food can't be donated as its expiry is near, it will be listed for biogas."));
+    }
+
     private String loginAdminToken() throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
