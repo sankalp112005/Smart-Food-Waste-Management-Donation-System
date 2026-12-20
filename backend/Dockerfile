@@ -17,7 +17,7 @@ USER app
 
 COPY --from=builder /app/target/*.jar app.jar
 
-EXPOSE 8080
+EXPOSE 8080 9092
 
-# Configured via DB_URL, DB_USERNAME, DB_PASSWORD, JWT_SECRET, CORS_ALLOWED_ORIGINS, PORT
+# Configured via DB_URL, DB_USERNAME, DB_PASSWORD, JWT_SECRET, CORS_ALLOWED_ORIGINS, PORT, SOCKET_IO_PORT
 ENTRYPOINT ["java", "-jar", "app.jar"]

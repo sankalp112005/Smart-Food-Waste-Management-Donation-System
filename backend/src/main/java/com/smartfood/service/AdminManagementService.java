@@ -40,6 +40,7 @@ public class AdminManagementService {
     private final DonationRepository donationRepository;
     private final CollectionRequestRepository collectionRequestRepository;
     private final BiogasDisposalRepository biogasDisposalRepository;
+    private final RealtimeEventService realtimeEventService;
 
     public AdminManagementService(
             UserRepository userRepository,
@@ -47,13 +48,15 @@ public class AdminManagementService {
             NgoProfileRepository ngoProfileRepository,
             DonationRepository donationRepository,
             CollectionRequestRepository collectionRequestRepository,
-            BiogasDisposalRepository biogasDisposalRepository) {
+            BiogasDisposalRepository biogasDisposalRepository,
+            RealtimeEventService realtimeEventService) {
         this.userRepository = userRepository;
         this.donorProfileRepository = donorProfileRepository;
         this.ngoProfileRepository = ngoProfileRepository;
         this.donationRepository = donationRepository;
         this.collectionRequestRepository = collectionRequestRepository;
         this.biogasDisposalRepository = biogasDisposalRepository;
+        this.realtimeEventService = realtimeEventService;
     }
 
     @Transactional(readOnly = true)
@@ -93,6 +96,7 @@ public class AdminManagementService {
         donationRepository.deleteAll(donations);
         donorProfileRepository.deleteByUserId(donorUserId);
         userRepository.delete(donor);
+        realtimeEventService.notifyAdminChanged("DONOR_DELETED", donorUserId);
     }
 
     @Transactional(readOnly = true)
@@ -133,9 +137,13 @@ public class AdminManagementService {
                             donation.getTotalQuantity(),
                             donation.getRemainingQuantity() + req.getRequestedQuantity());
                     donation.setRemainingQuantity(restored);
-                    donation.setStatus(restored >= donation.getTotalQuantity()
-                            ? DonationStatus.AVAILABLE
-                            : DonationStatus.PARTIALLY_CLAIMED);
+                    if (donation.isBeforeClaimCutoff(now)) {
+                        donation.setStatus(restored >= donation.getTotalQuantity()
+                                ? DonationStatus.AVAILABLE
+                                : DonationStatus.PARTIALLY_CLAIMED);
+                    } else {
+                        donation.setStatus(DonationStatus.LOCKED_FOR_BIOGAS);
+                    }
                     donationRepository.save(donation);
                 }
             }
@@ -145,6 +153,7 @@ public class AdminManagementService {
         biogasDisposalRepository.deleteByPartnerUserId(ngoUserId);
         ngoProfileRepository.deleteByUserId(ngoUserId);
         userRepository.delete(ngo);
+        realtimeEventService.notifyAdminChanged("NGO_DELETED", ngoUserId);
     }
 
     @Transactional(readOnly = true)
@@ -161,6 +170,7 @@ public class AdminManagementService {
                 .orElseThrow(() -> new ResourceNotFoundException("Donation not found: " + donationId));
         deleteDonationDependents(donationId);
         donationRepository.delete(donation);
+        realtimeEventService.notifyAdminChanged("DONATION_DELETED", donationId);
     }
 
     private void deleteDonationDependents(Long donationId) {

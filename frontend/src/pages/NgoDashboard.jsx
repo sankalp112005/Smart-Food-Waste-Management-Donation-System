@@ -1,10 +1,12 @@
-import { Clock, Flame, KeyRound, PackageCheck, Recycle, X } from 'lucide-react';
+import { AlertTriangle, Clock, Flame, KeyRound, PackageCheck, Recycle, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/Navbar';
-import { formatCountdown, isClaimExpired, isUrgentExpiry, statusBadgeClass } from '../utils/formatters';
+import { formatCountdown, isClaimExpired, isUrgentExpiry, isWithinClaimCutoff, statusBadgeClass } from '../utils/formatters';
+import { useAuth } from '../context/AuthContext';
 
 export default function NgoDashboard() {
+  const { socket } = useAuth();
   const [tab, setTab] = useState('available');
   const [available, setAvailable] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
@@ -44,6 +46,18 @@ export default function NgoDashboard() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleUpdate = () => {
+      loadAll();
+    };
+    const events = ['donations:changed', 'claims:changed', 'biogas:changed'];
+    events.forEach((evt) => socket.on(evt, handleUpdate));
+    return () => {
+      events.forEach((evt) => socket.off(evt, handleUpdate));
+    };
+  }, [socket, loadAll]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -176,6 +190,9 @@ export default function NgoDashboard() {
               ) : (
                 available.map((d) => {
                   const urgent = d.urgencyLevel === 'URGENT' || isUrgentExpiry(d.expiryTime, nowMs);
+                  const expired = new Date(d.expiryTime).getTime() <= nowMs;
+                  const cutoffLocked = d.claimLocked || d.status === 'LOCKED_FOR_BIOGAS' || isWithinClaimCutoff(d.expiryTime, nowMs);
+                  const claimDisabled = expired || cutoffLocked;
                   return (
                     <div key={d.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -203,6 +220,13 @@ export default function NgoDashboard() {
                         </div>
                       </div>
 
+                      {cutoffLocked && !expired && (
+                        <div className="mt-3 flex items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-medium text-orange-800">
+                          <AlertTriangle className="h-4 w-4 shrink-0 text-orange-600" />
+                          <span>This food can&apos;t be donated as its expiry is near, it will be listed for biogas.</span>
+                        </div>
+                      )}
+
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
                         <div className="text-sm text-slate-700">
                           Available: <strong className="text-emerald-700">{d.remainingQuantity}</strong> / {d.totalQuantity} {d.unit}
@@ -214,17 +238,19 @@ export default function NgoDashboard() {
                             min="1"
                             max={d.remainingQuantity}
                             step="any"
+                            disabled={claimDisabled}
                             aria-label={`Claim quantity for ${d.foodType}`}
                             value={claimInputs[d.id] ?? ''}
                             onChange={(e) => setClaimInputs((prev) => ({ ...prev, [d.id]: e.target.value }))}
-                            className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-emerald-600 focus:outline-none"
+                            className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-emerald-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100"
                           />
                           <button
                             type="button"
+                            disabled={claimDisabled}
                             onClick={() => handleClaim(d.id)}
-                            className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700"
+                            className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
                           >
-                            Claim
+                            {cutoffLocked ? 'Locked for Biogas' : 'Claim'}
                           </button>
                         </div>
                       </div>

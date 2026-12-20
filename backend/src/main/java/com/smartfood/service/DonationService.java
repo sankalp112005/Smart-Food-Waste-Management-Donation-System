@@ -36,6 +36,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class DonationService {
 
+    private static final String CLAIM_CUTOFF_MESSAGE =
+            "This food can't be donated as its expiry is near, it will be listed for biogas.";
+
     private static final Set<DonationStatus> CLAIMABLE_STATUSES =
             Set.of(DonationStatus.AVAILABLE, DonationStatus.PARTIALLY_CLAIMED);
 
@@ -53,18 +56,21 @@ public class DonationService {
     private final BiogasDisposalRepository biogasDisposalRepository;
     private final UserRepository userRepository;
     private final TrustScoreService trustScoreService;
+    private final RealtimeEventService realtimeEventService;
 
     public DonationService(
             DonationRepository donationRepository,
             CollectionRequestRepository collectionRequestRepository,
             BiogasDisposalRepository biogasDisposalRepository,
             UserRepository userRepository,
-            TrustScoreService trustScoreService) {
+            TrustScoreService trustScoreService,
+            RealtimeEventService realtimeEventService) {
         this.donationRepository = donationRepository;
         this.collectionRequestRepository = collectionRequestRepository;
         this.biogasDisposalRepository = biogasDisposalRepository;
         this.userRepository = userRepository;
         this.trustScoreService = trustScoreService;
+        this.realtimeEventService = realtimeEventService;
     }
 
     @Transactional
@@ -91,6 +97,8 @@ public class DonationService {
         donation.setStatus(DonationStatus.AVAILABLE);
 
         Donation saved = donationRepository.save(donation);
+        realtimeEventService.notifyDonationChanged(
+                "DONATION_CREATED", saved.getId(), donor.getId(), saved.getStatus().name());
         return DonationResponse.from(saved, now);
     }
 
@@ -176,6 +184,9 @@ public class DonationService {
         if (!donation.getExpiryTime().isAfter(now)) {
             throw new BadRequestException("Donation has expired and can no longer be claimed");
         }
+        if (!donation.isBeforeClaimCutoff(now)) {
+            throw new BadRequestException(CLAIM_CUTOFF_MESSAGE);
+        }
         if (!CLAIMABLE_STATUSES.contains(donation.getStatus()) || donation.getRemainingQuantity() <= 0) {
             throw new BadRequestException("Donation is not available for claiming");
         }
@@ -197,7 +208,16 @@ public class DonationService {
         collectionRequest.setOtpVerified(false);
         collectionRequest.setClaimExpiresAt(now.plusMinutes(10));
 
-        return CollectionRequestResponse.from(collectionRequestRepository.save(collectionRequest));
+        CollectionRequest savedClaim = collectionRequestRepository.save(collectionRequest);
+        realtimeEventService.notifyClaimChanged(
+                "CLAIM_CREATED",
+                donation.getId(),
+                savedClaim.getId(),
+                donation.getDonor().getId(),
+                ngoUser.getId(),
+                savedClaim.getStatus().name());
+
+        return CollectionRequestResponse.from(savedClaim);
     }
 
     @Transactional
@@ -220,8 +240,12 @@ public class DonationService {
         if (collectionRequest.getStatus() != CollectionRequestStatus.ACCEPTED) {
             throw new BadRequestException("Only ACCEPTED collection requests can be verified for pickup");
         }
+        LocalDateTime now = LocalDateTime.now();
+        if (now.isAfter(collectionRequest.getDonation().getExpiryTime())) {
+            throw new BadRequestException("Donation has expired and pickup can no longer be verified");
+        }
         if (collectionRequest.getClaimExpiresAt() != null
-                && !collectionRequest.getClaimExpiresAt().isAfter(LocalDateTime.now())) {
+                && now.isAfter(collectionRequest.getClaimExpiresAt())) {
             throw new BadRequestException("Pickup claim window (10 minutes) has expired");
         }
         if (collectionRequest.getPickupOtp() == null
@@ -235,6 +259,14 @@ public class DonationService {
         CollectionRequest saved = collectionRequestRepository.save(collectionRequest);
 
         trustScoreService.recordCompletedDonation(saved.getDonation().getDonor());
+        realtimeEventService.notifyClaimChanged(
+                "PICKUP_VERIFIED",
+                saved.getDonation().getId(),
+                saved.getId(),
+                saved.getDonation().getDonor().getId(),
+                saved.getNgoUser().getId(),
+                saved.getStatus().name());
+        realtimeEventService.notifyTrustChanged(saved.getDonation().getDonor().getId());
         return CollectionRequestResponse.from(saved);
     }
 
@@ -269,7 +301,10 @@ public class DonationService {
             applyControlledDonationStatus(donation, actor, request.status(), now);
         }
 
-        return DonationResponse.from(donationRepository.save(donation), now);
+        Donation saved = donationRepository.save(donation);
+        realtimeEventService.notifyDonationChanged(
+                "DONATION_STATUS_UPDATED", saved.getId(), saved.getDonor().getId(), saved.getStatus().name());
+        return DonationResponse.from(saved, now);
     }
 
     @Transactional(readOnly = true)
@@ -311,7 +346,10 @@ public class DonationService {
         disposal.setDivertedQuantity(divertedQuantity);
         disposal.setDisposed(false);
 
-        return BiogasDisposalResponse.from(biogasDisposalRepository.save(disposal));
+        BiogasDisposal savedDisposal = biogasDisposalRepository.save(disposal);
+        realtimeEventService.notifyBiogasChanged(
+                "BIOGAS_CLAIMED", donation.getId(), donation.getDonor().getId());
+        return BiogasDisposalResponse.from(savedDisposal);
     }
 
     @Transactional
@@ -344,7 +382,10 @@ public class DonationService {
         donation.setStatus(DonationStatus.DISPOSED_TO_BIOGAS);
         donationRepository.save(donation);
 
-        return BiogasDisposalResponse.from(biogasDisposalRepository.save(disposal));
+        BiogasDisposal savedDisposal = biogasDisposalRepository.save(disposal);
+        realtimeEventService.notifyBiogasChanged(
+                "BIOGAS_DISPOSED", donation.getId(), donation.getDonor().getId());
+        return BiogasDisposalResponse.from(savedDisposal);
     }
 
     @Transactional(readOnly = true)
@@ -404,16 +445,30 @@ public class DonationService {
                     donation.getTotalQuantity(),
                     donation.getRemainingQuantity() + collectionRequest.getRequestedQuantity());
             donation.setRemainingQuantity(restored);
-            donation.setStatus(restored >= donation.getTotalQuantity()
-                    ? DonationStatus.AVAILABLE
-                    : DonationStatus.PARTIALLY_CLAIMED);
+            if (donation.isBeforeClaimCutoff(now)) {
+                donation.setStatus(restored >= donation.getTotalQuantity()
+                        ? DonationStatus.AVAILABLE
+                        : DonationStatus.PARTIALLY_CLAIMED);
+            } else {
+                // Inside 1-hour cutoff window: keep remaining quantity locked for biogas
+                donation.setStatus(DonationStatus.LOCKED_FOR_BIOGAS);
+            }
         }
 
         if (nextStatus == CollectionRequestStatus.CANCELLED || nextStatus == CollectionRequestStatus.REJECTED) {
             trustScoreService.recordCancelledDonation(donation.getDonor());
+            realtimeEventService.notifyTrustChanged(donation.getDonor().getId());
         } else if (nextStatus == CollectionRequestStatus.COLLECTED) {
             trustScoreService.recordCompletedDonation(donation.getDonor());
+            realtimeEventService.notifyTrustChanged(donation.getDonor().getId());
         }
+        realtimeEventService.notifyClaimChanged(
+                "CLAIM_STATUS_UPDATED",
+                donation.getId(),
+                collectionRequest.getId(),
+                donation.getDonor().getId(),
+                collectionRequest.getNgoUser().getId(),
+                nextStatus.name());
     }
 
     private void applyControlledDonationStatus(

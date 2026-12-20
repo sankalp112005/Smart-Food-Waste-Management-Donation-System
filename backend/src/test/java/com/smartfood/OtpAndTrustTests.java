@@ -9,9 +9,13 @@ import com.smartfood.dto.LoginRequest;
 import com.smartfood.dto.RegisterRequest;
 import com.smartfood.dto.UpdateDonationStatusRequest;
 import com.smartfood.dto.VerifyPickupRequest;
+import com.smartfood.model.CollectionRequest;
 import com.smartfood.model.CollectionRequestStatus;
+import com.smartfood.model.Donation;
 import com.smartfood.model.DonorProfile;
 import com.smartfood.model.Role;
+import com.smartfood.repository.CollectionRequestRepository;
+import com.smartfood.repository.DonationRepository;
 import com.smartfood.repository.DonorProfileRepository;
 import com.smartfood.service.TrustScoreService;
 import java.time.LocalDateTime;
@@ -44,6 +48,12 @@ class OtpAndTrustTests {
 
     @Autowired
     private DonorProfileRepository donorProfileRepository;
+
+    @Autowired
+    private DonationRepository donationRepository;
+
+    @Autowired
+    private CollectionRequestRepository collectionRequestRepository;
 
     @Autowired
     private TrustScoreService trustScoreService;
@@ -189,6 +199,48 @@ class OtpAndTrustTests {
         profile.setCompletedDonations(10);
         trustScoreService.recalculate(profile);
         assertThat(profile.getBadge()).isEqualTo("TOP_CONTRIBUTOR");
+    }
+
+    @Test
+    void preservesTenMinuteOtpWindowAcrossOneHourCutoffUnlessDonationExpires() throws Exception {
+        AuthSession donor = register("Kitchen Window", "donor@window.com", Role.DONOR);
+        AuthSession ngo = register("NGO Window", "ngo@window.com", Role.NGO);
+
+        // Claim created at expiryTime - 62m (allowed before 1h cutoff)
+        MvcResult donationRes = mockMvc.perform(post("/api/donations")
+                        .header("Authorization", "Bearer " + donor.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new CreateDonationRequest("Biryani", 20.0, "SERVINGS", "9 River Rd", LocalDateTime.now().plusMinutes(62)))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long donationId = objectMapper.readTree(donationRes.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult claimRes = mockMvc.perform(post("/api/donations/" + donationId + "/request")
+                        .header("Authorization", "Bearer " + ngo.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ClaimDonationRequest(10.0))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode claimJson = objectMapper.readTree(claimRes.getResponse().getContentAsString());
+        long requestId = claimJson.get("id").asLong();
+        String otp = claimJson.get("pickupOtp").asText();
+
+        // Simulate 4 minutes passing: now is at expiryTime - 58m (inside 1h cutoff), OTP window still has 6m left
+        Donation donation = donationRepository.findById(donationId).orElseThrow();
+        donation.setExpiryTime(LocalDateTime.now().plusMinutes(58));
+        donationRepository.save(donation);
+        CollectionRequest cr = collectionRequestRepository.findById(requestId).orElseThrow();
+        cr.setClaimExpiresAt(LocalDateTime.now().plusMinutes(6));
+        collectionRequestRepository.save(cr);
+
+        mockMvc.perform(post("/api/donations/requests/" + requestId + "/verify-pickup")
+                        .header("Authorization", "Bearer " + ngo.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new VerifyPickupRequest(otp))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COLLECTED"))
+                .andExpect(jsonPath("$.otpVerified").value(true));
     }
 
     private AuthSession loginAdmin() throws Exception {

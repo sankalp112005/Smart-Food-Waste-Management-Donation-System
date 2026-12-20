@@ -26,6 +26,13 @@ public interface CollectionRequestRepository extends JpaRepository<CollectionReq
             CollectionRequestStatus status,
             LocalDateTime now);
 
+    @Query("SELECT cr FROM CollectionRequest cr "
+            + "WHERE cr.status IN :statuses AND cr.otpVerified = false "
+            + "AND (cr.claimExpiresAt <= :now OR cr.donation.expiryTime <= :now)")
+    List<CollectionRequest> findExpiredUnverifiedRequests(
+            @Param("statuses") Collection<CollectionRequestStatus> statuses,
+            @Param("now") LocalDateTime now);
+
     long countByNgoUserId(Long ngoUserId);
 
     void deleteByDonationId(Long donationId);

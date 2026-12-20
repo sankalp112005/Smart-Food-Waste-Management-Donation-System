@@ -22,6 +22,7 @@ public record CollectionRequestResponse(
         String qrPayload,
         LocalDateTime createdAt,
         LocalDateTime claimExpiresAt,
+        LocalDateTime donationExpiryTime,
         LocalDateTime verifiedAt
 ) {
     public static CollectionRequestResponse from(CollectionRequest request) {
@@ -54,6 +55,7 @@ public record CollectionRequestResponse(
                 qrPayload,
                 request.getCreatedAt(),
                 request.getClaimExpiresAt(),
+                request.getDonation().getExpiryTime(),
                 request.getVerifiedAt()
         );
     }
