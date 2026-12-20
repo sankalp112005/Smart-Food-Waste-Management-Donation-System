@@ -1,5 +1,6 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import axiosClient, { TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/axiosClient';
+import { createSocketConnection } from '../api/socketClient';
 
 const AuthContext = createContext(null);
 
@@ -21,6 +22,33 @@ function readStoredUser() {
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY));
   const [user, setUser] = useState(readStoredUser);
+  const [socket, setSocket] = useState(null);
+  const [socketConnected, setSocketConnected] = useState(false);
+
+  useEffect(() => {
+    if (!token || !user) {
+      setSocket(null);
+      setSocketConnected(false);
+      return;
+    }
+
+    const client = createSocketConnection(token);
+    setSocket(client);
+
+    const onConnect = () => setSocketConnected(true);
+    const onDisconnect = () => setSocketConnected(false);
+
+    client.on('connect', onConnect);
+    client.on('disconnect', onDisconnect);
+
+    return () => {
+      client.off('connect', onConnect);
+      client.off('disconnect', onDisconnect);
+      client.disconnect();
+      setSocketConnected(false);
+      setSocket(null);
+    };
+  }, [token, user]);
 
   const persistAuth = (authData) => {
     const nextUser = {
@@ -58,6 +86,8 @@ export function AuthProvider({ children }) {
       value={{
         token,
         user,
+        socket,
+        socketConnected,
         isAuthenticated: Boolean(token && user),
         login,
         register,

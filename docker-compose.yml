@@ -26,8 +26,10 @@ services:
         condition: service_healthy
     ports:
       - "8080:8080"
+      - "9092:9092"
     environment:
       PORT: 8080
+      SOCKET_IO_PORT: 9092
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-smartfood}
       DB_USERNAME: ${POSTGRES_USER:-smartfood}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-smartfood}

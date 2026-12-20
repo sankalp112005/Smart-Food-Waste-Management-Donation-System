@@ -3,8 +3,10 @@ import { useCallback, useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/Navbar';
 import { formatCountdown, isClaimExpired, isUrgentExpiry, isWithinClaimCutoff, statusBadgeClass } from '../utils/formatters';
+import { useAuth } from '../context/AuthContext';
 
 export default function NgoDashboard() {
+  const { socket } = useAuth();
   const [tab, setTab] = useState('available');
   const [available, setAvailable] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
@@ -44,6 +46,18 @@ export default function NgoDashboard() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleUpdate = () => {
+      loadAll();
+    };
+    const events = ['donations:changed', 'claims:changed', 'biogas:changed'];
+    events.forEach((evt) => socket.on(evt, handleUpdate));
+    return () => {
+      events.forEach((evt) => socket.off(evt, handleUpdate));
+    };
+  }, [socket, loadAll]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);

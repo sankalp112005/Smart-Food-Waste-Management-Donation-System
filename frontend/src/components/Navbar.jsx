@@ -9,7 +9,7 @@ const ROLE_LINKS = {
 };
 
 export default function Navbar() {
-  const { user, logout } = useAuth();
+  const { user, socketConnected, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -47,6 +47,17 @@ export default function Navbar() {
         </div>
 
         <div className="flex items-center gap-3 text-sm">
+          <span
+            title={socketConnected ? 'Real-time Socket.IO connected' : 'Connecting to real-time updates...'}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+              socketConnected
+                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+            }`}
+          >
+            <span className={`h-2 w-2 rounded-full ${socketConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+            {socketConnected ? 'Live' : 'Offline'}
+          </span>
           <span className="hidden text-slate-600 sm:inline">{user?.name}</span>
           <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
             {user?.role}

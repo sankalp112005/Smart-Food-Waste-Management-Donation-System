@@ -13,7 +13,7 @@ function defaultExpiryInput() {
 }
 
 export default function DonorDashboard() {
-  const { user } = useAuth();
+  const { user, socket } = useAuth();
   const [donations, setDonations] = useState([]);
   const [trust, setTrust] = useState(null);
   const [selectedDonation, setSelectedDonation] = useState(null);
@@ -46,6 +46,26 @@ export default function DonorDashboard() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleUpdate = async (payload) => {
+      await loadData();
+      if (selectedDonation && (!payload?.donationId || payload.donationId === selectedDonation.id)) {
+        try {
+          const { data } = await axiosClient.get(`/api/donations/${selectedDonation.id}/requests`);
+          setClaims(data);
+        } catch {
+          // Ignore if donation was deleted
+        }
+      }
+    };
+    const events = ['donations:changed', 'claims:changed', 'trust:changed', 'biogas:changed'];
+    events.forEach((evt) => socket.on(evt, handleUpdate));
+    return () => {
+      events.forEach((evt) => socket.off(evt, handleUpdate));
+    };
+  }, [socket, loadData, selectedDonation]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);

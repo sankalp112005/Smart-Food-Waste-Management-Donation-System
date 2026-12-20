@@ -2,9 +2,11 @@ import { BarChart3, Building2, Leaf, Package, Recycle, Trash2, Users, Utensils }
 import { useCallback, useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/Navbar';
+import { useAuth } from '../context/AuthContext';
 import { statusBadgeClass } from '../utils/formatters';
 
 export default function AdminDashboard() {
+  const { socket } = useAuth();
   const [overview, setOverview] = useState(null);
   const [donors, setDonors] = useState([]);
   const [ngos, setNgos] = useState([]);
@@ -33,6 +35,18 @@ export default function AdminDashboard() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleUpdate = () => {
+      loadAll();
+    };
+    const events = ['donations:changed', 'claims:changed', 'trust:changed', 'biogas:changed', 'stats:changed', 'admin:changed'];
+    events.forEach((evt) => socket.on(evt, handleUpdate));
+    return () => {
+      events.forEach((evt) => socket.off(evt, handleUpdate));
+    };
+  }, [socket, loadAll]);
 
   const handleDelete = async (type, id, label) => {
     setError('');

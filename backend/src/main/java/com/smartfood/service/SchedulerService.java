@@ -35,12 +35,15 @@ public class SchedulerService {
 
     private final DonationRepository donationRepository;
     private final CollectionRequestRepository collectionRequestRepository;
+    private final RealtimeEventService realtimeEventService;
 
     public SchedulerService(
             DonationRepository donationRepository,
-            CollectionRequestRepository collectionRequestRepository) {
+            CollectionRequestRepository collectionRequestRepository,
+            RealtimeEventService realtimeEventService) {
         this.donationRepository = donationRepository;
         this.collectionRequestRepository = collectionRequestRepository;
+        this.realtimeEventService = realtimeEventService;
     }
 
     @Scheduled(fixedRateString = "${app.scheduler.expiry-rate-ms:30000}")
@@ -89,6 +92,19 @@ public class SchedulerService {
                 }
             }
             donationRepository.save(donation);
+            realtimeEventService.notifyClaimChanged(
+                    "CLAIM_EXPIRED",
+                    donation.getId(),
+                    request.getId(),
+                    donation.getDonor().getId(),
+                    request.getNgoUser().getId(),
+                    CollectionRequestStatus.EXPIRED.name());
+            if (donation.getStatus() == DonationStatus.EXPIRED_FOR_BIOGAS) {
+                realtimeEventService.notifyBiogasChanged(
+                        "DONATION_EXPIRED_FOR_BIOGAS",
+                        donation.getId(),
+                        donation.getDonor().getId());
+            }
         }
 
         return timedOut.size();
@@ -107,6 +123,10 @@ public class SchedulerService {
 
         expired.forEach(donation -> donation.setStatus(DonationStatus.EXPIRED_FOR_BIOGAS));
         donationRepository.saveAll(expired);
+        expired.forEach(donation -> realtimeEventService.notifyBiogasChanged(
+                "DONATION_EXPIRED_FOR_BIOGAS",
+                donation.getId(),
+                donation.getDonor().getId()));
         return expired.size();
     }
 }
