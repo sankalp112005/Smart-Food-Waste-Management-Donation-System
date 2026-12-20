@@ -88,14 +88,18 @@ public class SecurityConfig {
                 .toList();
 
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(origins);
+//        config.setAllowedOrigins(origins);
+        config.setAllowedOrigins(List.of(
+                "http://localhost:5173",
+                "https://smartfoodmanag.vercel.app" // apna exact Vercel URL daalo (bina last '/' ke)
+        ));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         config.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
-        return source;
+        return source;xx
     }
 
     @Bean
